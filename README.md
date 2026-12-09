@@ -1,7 +1,8 @@
 # rex.nvim
 
 Navigate Neovim windows and Rex panes with Ctrl-h/j/k/l. Requires Neovim 0.10+
-(`vim.system`) and a Rex version with `rex focus` and Lua function keybindings.
+(`vim.system`) and a Rex version with `rex focus`, Lua actions, and terminal
+key input via `com.superlogical.terminal.input`.
 
 Navigation first tries the corresponding Neovim window. At the edge it runs
 `rex focus -s "$REX_SESSION" DIRECTION` asynchronously, without wrapping.
@@ -44,19 +45,24 @@ started; asynchronous failures are reported with `vim.notify`.
 
 ## Rex configuration
 
-Rex must pass the keys to Neovim instead of intercepting them. Load the supplied
-bridge **after** your other Rex keybindings in `~/.config/rex/init.lua`:
+Load the supplied bridge **after** your other Rex keybindings in
+`~/.config/rex/init.lua`:
 
 ```lua
 dofile(os.getenv("HOME") .. "/.config/nvim/lua/dev/rex.nvim/rex/navigation.lua")
 ```
 
 Adjust the path to your plugin checkout, then run `rex config check` and
-`rex config reload`. The bridge passes keys to a foreground `nvim`, including
-an embedded terminal with a Neovim ancestor. Other panes use directional Rex
-focus. It relies on Rex's process inspection; remote SSH editors require
-integration on the remote Rex server. Explicit client shortcuts or key modes
-can override these bindings.
+`rex config reload`. The bridge binds a named action so Rex can query the
+focused block and move focus on the server that owns the session, including
+Rex remote hosts connected over SSH. The action passes keys to a foreground
+`nvim`, including an embedded terminal with a Neovim ancestor. To navigate
+Neovim splits on a remote Rex host, set up the Neovim mappings and `rex` CLI
+there as well.
+
+In a plain `ssh` command running inside a local Rex pane, the bridge sees the
+local SSH process. Ctrl-h/j/k/l move between Rex panes in this case. Explicit
+client shortcuts or key modes can override these bindings.
 
 ## Tests
 
@@ -74,3 +80,8 @@ REX_EXECUTABLE=/path/to/rex python3 -m unittest discover -s tests -p 'live_*.py'
 
 This creates an isolated session, checks Neovim splits, terminal mode, and
 round-trip pane navigation through Rex key routing, then removes the session.
+
+To verify routing across Rex servers, also install the Python `websockets`
+package and set `REX_TEST_REMOTE_SOCKET` to a local Unix socket forwarded to a
+second Rex server via `ssh -L`. The remote test creates its own session on
+that server and verifies all four shortcuts through the local Rex action.

@@ -1,12 +1,22 @@
 describe("Rex key routing", function()
-  local old_rex, bindings, process, focused, warnings
+  local old_rex, bindings, actions, process, focused, forwarded, warnings
+
+  local function press(key, ctx)
+    local binding = bindings["ctrl+" .. key]
+    assert.is_string(binding.action, "SSH sessions require a named action")
+    return actions[binding.action].run(ctx or { session_id = "s", block_id = "b" }, binding.args)
+  end
+
   before_each(function()
     old_rex = _G.rex
-    bindings, focused, warnings = {}, {}, {}
+    bindings, actions, focused, forwarded, warnings = {}, {}, {}, {}, {}
     process = { foreground = { name = "nvim" } }
     _G.rex = {
-      bind = function(key, callback)
-        bindings[key] = callback
+      action = function(action)
+        actions[action.name] = action
+      end,
+      bind = function(key, action, args)
+        bindings[key] = { action = action, args = args }
       end,
       bindings = function()
         local result = {}
@@ -22,8 +32,14 @@ describe("Rex key routing", function()
         bindings[key] = nil
       end,
       block = {
-        call = function()
-          return process
+        call = function(creator, method, args)
+          assert.equals("com.superlogical.terminal", creator)
+          if method == "process" then
+            return process
+          end
+          assert.equals("input", method)
+          table.insert(forwarded, args)
+          return {}
         end,
       },
       session = {
@@ -41,7 +57,7 @@ describe("Rex key routing", function()
     dofile("rex/navigation.lua")
     assert.are.same({}, warnings)
   end)
-  it("removes existing bindings before installing navigation callbacks", function()
+  it("removes existing bindings before installing navigation actions", function()
     local removed = {}
     for _, key in ipairs({ "h", "j", "k", "l" }) do
       bindings["ctrl+" .. key] = function() end
@@ -63,15 +79,21 @@ describe("Rex key routing", function()
   it("passes all navigation keys to Neovim", function()
     dofile("rex/navigation.lua")
     for _, key in ipairs({ "h", "j", "k", "l" }) do
-      assert.is_false(bindings["ctrl+" .. key]({ session_id = "s", block_id = "b" }))
+      press(key)
     end
     assert.are.same({}, focused)
+    assert.are.same({
+      { session_id = "s", block_id = "b", parts = { { key = "ctrl+h" } } },
+      { session_id = "s", block_id = "b", parts = { { key = "ctrl+j" } } },
+      { session_id = "s", block_id = "b", parts = { { key = "ctrl+k" } } },
+      { session_id = "s", block_id = "b", parts = { { key = "ctrl+l" } } },
+    }, forwarded)
   end)
   it("routes shell keys to directional panes", function()
     process = { foreground = { name = "fish" } }
     dofile("rex/navigation.lua")
     for _, key in ipairs({ "h", "j", "k", "l" }) do
-      assert.is_true(bindings["ctrl+" .. key]({ session_id = "s", block_id = "b" }))
+      press(key)
     end
     assert.are.same({
       { session_id = "s", direction = "left" },
@@ -79,15 +101,34 @@ describe("Rex key routing", function()
       { session_id = "s", direction = "up" },
       { session_id = "s", direction = "right" },
     }, focused)
+    assert.are.same({}, forwarded)
   end)
   it("recognizes Neovim above an embedded terminal process", function()
     process = { foreground = { name = "fish" }, ancestors = { { name = "nvim" } } }
     dofile("rex/navigation.lua")
-    assert.is_false(bindings["ctrl+h"]({ session_id = "s", block_id = "b" }))
+    press("h")
+    assert.are.same({
+      { session_id = "s", block_id = "b", parts = { { key = "ctrl+h" } } },
+    }, forwarded)
   end)
   it("keeps pane navigation available for non-terminal blocks", function()
     process = nil
     dofile("rex/navigation.lua")
-    assert.is_true(bindings["ctrl+h"]({ session_id = "s", block_id = "b" }))
+    press("h")
+    assert.are.same({ { session_id = "s", direction = "left" } }, focused)
+  end)
+  it("binds a named action that Rex can run for sessions on another server", function()
+    process = { foreground = { name = "bash" } }
+    dofile("rex/navigation.lua")
+    press("l", { session_id = "remote-session", block_id = "remote-block", server = "ssh-host" })
+    assert.are.same({ { session_id = "remote-session", direction = "right" } }, focused)
+    assert.are.same({}, forwarded)
+  end)
+  it("moves focus out of a terminal running ssh", function()
+    process = { foreground = { name = "ssh" } }
+    dofile("rex/navigation.lua")
+    press("h")
+    assert.are.same({ { session_id = "s", direction = "left" } }, focused)
+    assert.are.same({}, forwarded)
   end)
 end)

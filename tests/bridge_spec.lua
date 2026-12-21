@@ -34,14 +34,16 @@ describe("Rex key routing", function()
       block = {
         call = function(creator, method, args)
           assert.equals("com.superlogical.terminal", creator)
-          if method == "process" then
-            return process
-          end
-          assert.equals("input", method)
-          table.insert(forwarded, args)
-          return {}
+          assert.equals("process", method)
+          return process
         end,
       },
+      call = function(method, args)
+        assert.equals("block.event", method)
+        assert.equals("key", args.event.type)
+        table.insert(forwarded, args)
+        return {}
+      end,
       session = {
         focus_direction = function(args)
           table.insert(focused, args)
@@ -76,18 +78,29 @@ describe("Rex key routing", function()
     }, removed)
     assert.are.same({}, warnings)
   end)
-  it("passes all navigation keys to Neovim", function()
+  it("sends Ctrl key presses directly to the Neovim block", function()
     dofile("rex/navigation.lua")
-    for _, key in ipairs({ "h", "j", "k", "l" }) do
+    for index, key in ipairs({ "h", "j", "k", "l" }) do
       press(key)
+      assert.are.same({
+        session_id = "s",
+        block_id = "b",
+        event = {
+          type = "key",
+          payload = {
+            action = "press",
+            key = "key_" .. key,
+            mods = "ctrl",
+            consumed_mods = "",
+            text = "",
+            composing = false,
+            unshifted_codepoint = string.byte(key),
+          },
+        },
+      }, forwarded[index])
     end
     assert.are.same({}, focused)
-    assert.are.same({
-      { session_id = "s", block_id = "b", parts = { { key = "ctrl+h" } } },
-      { session_id = "s", block_id = "b", parts = { { key = "ctrl+j" } } },
-      { session_id = "s", block_id = "b", parts = { { key = "ctrl+k" } } },
-      { session_id = "s", block_id = "b", parts = { { key = "ctrl+l" } } },
-    }, forwarded)
+    assert.equals(4, #forwarded)
   end)
   it("routes shell keys to directional panes", function()
     process = { foreground = { name = "fish" } }
@@ -106,10 +119,19 @@ describe("Rex key routing", function()
   it("recognizes Neovim above an embedded terminal process", function()
     process = { foreground = { name = "fish" }, ancestors = { { name = "nvim" } } }
     dofile("rex/navigation.lua")
-    press("h")
-    assert.are.same({
-      { session_id = "s", block_id = "b", parts = { { key = "ctrl+h" } } },
-    }, forwarded)
+    press("h", { session_id = "remote-session", block_id = "remote-block", server = "ssh-host" })
+    assert.equals("remote-session", forwarded[1].session_id)
+    assert.equals("remote-block", forwarded[1].block_id)
+    assert.equals("key_h", forwarded[1].event.payload.key)
+    assert.are.same({}, focused)
+  end)
+  it("reports key delivery errors without moving focus", function()
+    rex.call = function()
+      return nil, "block unavailable"
+    end
+    dofile("rex/navigation.lua")
+    assert.has_error(function() press("h") end, "block unavailable")
+    assert.are.same({}, focused)
   end)
   it("keeps pane navigation available for non-terminal blocks", function()
     process = nil

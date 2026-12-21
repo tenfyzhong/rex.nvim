@@ -1,8 +1,8 @@
 # rex.nvim
 
 Navigate Neovim windows and Rex panes with Ctrl-h/j/k/l. Requires Neovim 0.10+
-(`vim.system`) and a Rex version with `rex focus`, Lua actions, and terminal
-key input via `com.superlogical.terminal.input`.
+(`vim.system`) and a Rex version with `rex focus`, Lua actions, and key events
+via `block.event`.
 
 Navigation first tries the corresponding Neovim window. At the edge it runs
 `rex focus -s "$REX_SESSION" DIRECTION` asynchronously, without wrapping.
